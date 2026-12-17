@@ -1,0 +1,56 @@
+/*
+    Run the entire file once in SSMS on Windows, SQL Server 2022 or later.
+    This generated batch uses only WarehousePortfolio_Test for project objects.
+    By default copy the datasets folder into the instance's Backup directory.
+    You may set @folder below to a different, readable local CSV directory.
+    Only a project database created by this installer can be refreshed.
+    A successful run keeps the test database and its final snapshot.
+    Regenerate this file with python tools/build.py after changing modules.
+*/
+USE [master];
+SET NOCOUNT ON;
+IF @@TRANCOUNT <> 0 OR (@@OPTIONS & 2) <> 0
+BEGIN
+    RAISERROR('Start a fresh query session with implicit transactions off.',16,1);
+    RETURN;
+END;
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+
+DECLARE @folder nvarchar(1800) = NULL;
+IF @folder IS NULL
+BEGIN
+    SET @folder = CONVERT(nvarchar(1500),SERVERPROPERTY('InstanceDefaultBackupPath'));
+    IF NULLIF(@folder,'') IS NULL THROW 52112, 'Set the dataset folder manually.', 1;
+    SET @folder = @folder + CASE WHEN RIGHT(@folder,1)=N'\' THEN N'' ELSE N'\' END + N'datasets';
+END;
+PRINT CONCAT('Reading files from ', @folder);
+DECLARE @install bit = 0;
+IF DB_ID(N'WarehousePortfolio_Test') IS NULL
+BEGIN
+    EXEC(N'CREATE DATABASE [WarehousePortfolio_Test];');
+    EXEC [WarehousePortfolio_Test].sys.sp_addextendedproperty
+        @name=N'warehouse_project_id', @value=N'uk-sales-warehouse-v1';
+END;
+BEGIN TRY
+    BEGIN TRANSACTION;
+    EXEC [WarehousePortfolio_Test].sys.sp_executesql N'
+        IF DB_NAME() <> N''WarehousePortfolio_Test'' THROW 52113, ''Unexpected target database.'', 1;
+        DECLARE @lock int;
+        EXEC @lock = sys.sp_getapplock @Resource=N''portfolio_warehouse_refresh'',
+            @LockMode=''Exclusive'', @LockOwner=''Transaction'', @LockTimeout=0;
+        IF @lock < 0 THROW 52114, ''A setup or refresh is active.'', 1;
+        IF NOT EXISTS (
+            SELECT 1 FROM sys.extended_properties
+            WHERE class=0 AND name=N''warehouse_project_id''
+                AND CONVERT(nvarchar(128),value)=N''uk-sales-warehouse-v1''
+        )
+            THROW 52115, ''A different database already uses this name. No objects were changed.'', 1;
+        SET @new = CASE WHEN OBJECT_ID(N''dbo.warehouse_runs'',N''U'') IS NULL THEN 1 ELSE 0 END;',
+        N'@new bit OUTPUT', @new=@install OUTPUT;
